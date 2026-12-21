@@ -128,9 +128,11 @@ class GeminiLLM:
                 except Exception as e:
                     if not _is_busy(e):
                         raise LLMError(f"The AI model rejected the request: {str(e)[:200]}")
-                    log.warning("model %s busy or out of quota (try %d)", model, attempt + 1)
-                    time.sleep(2 * (attempt + 1))
-            log.warning("switching away from model %s", model)
+                    if attempt == 0:
+                        log.warning("model %s busy; retrying once", model)
+                        time.sleep(1)
+                    else:
+                        log.warning("model %s busy or out of quota; trying the next configured model", model)
         raise LLMError("All the free models are busy or out of quota. Wait a few minutes and try again.")
 
     def _accept(self, response) -> Turn:

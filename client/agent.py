@@ -55,7 +55,7 @@ specific number of opportunities, do not search for more than that number plus t
 - Keep answers short and clear. Give the link for every opportunity you mention."""
 
 WRITE_TOOLS = {"save_opportunity", "update_status"}
-MAX_ROUNDS = 12
+MAX_ROUNDS = 5
 MAX_TOOL_CHARS = 6000
 
 DOMAIN_TERMS = {
@@ -145,8 +145,10 @@ async def execute_tool(session, call, known: set[str], approve=ask_approval) -> 
     try:
         result = await session.call_tool(call.name, call.args)
     except Exception as e:
-        logging.getLogger("copilot.client").warning("tool call failed: %s", type(e).__name__)
-        return call.name, f"The tool call failed ({type(e).__name__}). Try different input.", True
+        logging.getLogger("copilot.client").warning(
+            "tool call failed: %s: %s", type(e).__name__, str(e)[:180]
+        )
+        return call.name, f"The tool call failed ({type(e).__name__}): {str(e)[:180]}", True
     text = result_text(result) or "(the tool returned nothing)"
     if len(text) > MAX_TOOL_CHARS:
         text = text[:MAX_TOOL_CHARS] + "\n...[truncated]"
@@ -176,6 +178,16 @@ async def run_turn(llm, session, known: set[str], user_text: str, approve=ask_ap
             if turn.text:
                 print(f"  {turn.text}")
             results = await execute_tools(session, turn.tool_calls, known, approve)
+            failed_search = any(
+                is_error and name in {"web_search_opportunities", "fetch_page_text"}
+                for name, _, is_error in results
+            )
+            if failed_search:
+                llm.add_tool_results(results)
+                return (
+                    "I couldn't complete the web search because a search request failed. "
+                    "Check your internet connection and try again."
+                )
             llm.add_tool_results(results)
         return "I stopped because this needed too many tool steps. Try a more specific request."
     except BaseException:

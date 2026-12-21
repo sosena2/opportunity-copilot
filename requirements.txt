@@ -7,3 +7,4 @@ pytest
 ddgs
 pypdf
 numpy
+streamlit

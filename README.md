@@ -1,13 +1,47 @@
-# Opportunity Copilot: MCP server and client
+# Opportunity Copilot — End-to-End MCP AI Agent & Application Tracker
 
-Opportunity Copilot is an AI assistant for students and early-career applicants. It
-finds opportunities, compares them with a CV, summarizes public GitHub work, and
-tracks applications in a local SQLite database.
+**Opportunity Copilot** is a local-first AI assistant built on the **Model Context Protocol (MCP)** and **Google Gemini**. It helps students and early-career applicants discover scholarships, internships, jobs, and fellowships, semantically rank them against a local CV, summarize public GitHub profiles, and manage applications in a local SQLite tracker.
 
-The project demonstrates MCP end to end: a Python server exposes typed tools over
-stdio or Streamable HTTP, and the custom Python client discovers those tools, passes
-their schemas to Gemini, executes Gemini's function calls, and feeds the results
-back for a final answer.
+### Key Engineering Highlights
+
+- **End-to-End MCP Architecture:** Custom Python MCP server (`stdio` + authenticated `Streamable HTTP`) and custom Gemini MCP client with automatic schema translation, concurrent read-only tool execution, and multi-model fallback.
+- **Human-in-the-Loop Safety:** Mutating actions (`save_opportunity`, `update_status`) are intercepted and require explicit user approval before writing to SQLite.
+- **Security & Guardrails:** SSRF protection and `<untrusted_content>` prompt-injection isolation for web fetching, constant-time bearer token auth (`MCP_AUTH_TOKEN`) for HTTP transport, and path-traversal-restricted CV access.
+- **Local Semantic Matching:** Offline CV-to-opportunity ranking and match explanation powered by `sentence-transformers` and `numpy`.
+- **Interactive Web UI & CLI:** Streamlit dashboard with CV upload, pipeline charts, filterable opportunity tables, and approval cards, plus a CLI agent and offline multi-tool recovery demo.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Client["MCP Host / Client"]
+        UI["Streamlit Web UI<br/>(client/web.py)"]
+        CLI["CLI Agent<br/>(client/agent.py)"]
+        LLM["Gemini Adapter<br/>(client/llm.py)"]
+        UI <--> LLM
+        CLI <--> LLM
+    end
+
+    subgraph Transport["MCP Transport"]
+        STDIO["stdio (local default)"]
+        HTTP["Streamable HTTP<br/>(Bearer Auth)"]
+    end
+
+    subgraph Server["MCP Server (server/main.py)"]
+        TOOLS["11 Typed Tools +<br/>Resource + Prompt"]
+        DB["SQLite Tracker<br/>(server/db.py)"]
+        WEB["DuckDuckGo & HTTP<br/>SSRF-safe (server/web.py)"]
+        GH["GitHub API<br/>(server/github.py)"]
+        MATCH["CV & Semantic Match<br/>(server/cv.py, matching.py)"]
+        TOOLS --> DB
+        TOOLS --> WEB
+        TOOLS --> GH
+        TOOLS --> MATCH
+    end
+
+    Client <--> STDIO <--> Server
+    Client <--> HTTP <--> Server
+```
 
 ## Resources
 
@@ -34,6 +68,25 @@ Put a text, Markdown, or text-based PDF CV in `data/cv/`. The checked-in
 `sample_cv.md` is safe demo data.
 
 ## Run and inspect
+
+### Browser interface
+
+Install the dependencies, then start the local browser UI:
+
+```powershell
+streamlit run client/web.py
+```
+
+Open the local URL Streamlit prints (usually `http://localhost:8501`). By default,
+the UI launches and connects to the local `stdio` MCP server using `GEMINI_API_KEY`
+from `.env` (set `MCP_TRANSPORT=streamable-http` and `MCP_AUTH_TOKEN` to connect to
+an external HTTP server instead). It includes:
+
+- **Copilot Chat** with one-click starter prompts and live MCP tool progress
+- **Human-in-the-Loop Approval** cards before `save_opportunity` or `update_status`
+- **CV Upload** in the sidebar (`.txt`, `.md`, or text-based `.pdf`)
+- **Application Tracker** tab with pipeline KPIs, stage/category charts, filterable
+  tables, and upcoming deadlines
 
 The server uses stdio by default and logs to stderr, so stdout remains valid MCP
 transport:

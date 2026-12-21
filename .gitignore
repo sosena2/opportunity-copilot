@@ -1,6 +1,9 @@
 .venv/
 .env
 __pycache__/
+*.pyc
 *.db
+*.log
+.pytest_cache/
 data/cv/*
 !data/cv/sample_cv.md
