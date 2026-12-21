@@ -1,5 +1,6 @@
 """Browser UI for Opportunity Copilot (run with ``streamlit run client/web.py``)."""
 import asyncio
+import html
 import logging
 import os
 import sys
@@ -10,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -330,6 +332,79 @@ div[data-testid="stForm"] .stTextInput input::placeholder { color: #8A817A !impo
 }
 [data-testid="stMetric"] { background-color: #FFFFFF; border: 1px solid #E8E2DA; border-radius: 12px; padding: 0.85rem 1rem; }
 [data-testid="stMetricLabel"], [data-testid="stMetricValue"] { color: #1E1B18 !important; }
+html body [data-testid="stSelectbox"] [data-baseweb="select"],
+html body [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+html body [data-testid="stSelectbox"] [data-baseweb="select"] div {
+    background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
+    color: #1E1B18 !important;
+}
+html body [data-testid="stSelectbox"] [data-baseweb="select"] > div {
+    border: 1px solid #E8E2DA !important;
+    border-radius: 10px !important;
+}
+html body [data-testid="stSelectbox"] [data-baseweb="select"] *,
+html body [data-testid="stSelectbox"] svg {
+    color: #1E1B18 !important;
+    fill: #1E1B18 !important;
+}
+html body [data-baseweb="popover"],
+html body [data-baseweb="popover"] > div,
+html body [data-baseweb="popover"] ul,
+html body [data-baseweb="popover"] li,
+html body ul[data-testid="stSelectboxVirtualDropdown"],
+html body ul[role="listbox"],
+html body li[role="option"] {
+    background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
+    color: #1E1B18 !important;
+}
+html body [data-baseweb="popover"] * {
+    color: #1E1B18 !important;
+}
+html body li[role="option"]:hover,
+html body li[role="option"][aria-selected="true"] {
+    background: #F9E8DF !important;
+    background-color: #F9E8DF !important;
+    color: #9A3D06 !important;
+}
+.opp-table-wrap {
+    overflow-x: auto;
+    border: 1px solid #E8E2DA;
+    border-radius: 10px;
+    background-color: #FFFFFF;
+}
+.opp-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+    color: #1E1B18;
+}
+.opp-table th {
+    text-align: left;
+    padding: 0.65rem 0.85rem;
+    background-color: #FAF8F5;
+    color: #6E655F;
+    font-weight: 600;
+    border-bottom: 1px solid #E8E2DA;
+}
+.opp-table td {
+    padding: 0.65rem 0.85rem;
+    border-bottom: 1px solid #F0EBE4;
+    color: #1E1B18;
+}
+.opp-table tr:last-child td { border-bottom: none; }
+.opp-table a { color: #B54908; text-decoration: none; font-weight: 500; }
+.opp-table a:hover { text-decoration: underline; }
+.stage-pill {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background-color: #F9E8DF;
+    color: #9A3D06;
+}
 </style>
 """
 
@@ -396,6 +471,79 @@ div[data-testid="stForm"] .stTextInput input::placeholder { color: #7D746D; -web
 [data-testid="stFileUploaderDropzone"] button { background-color: #2C2723 !important; border: 1px solid #4A443F !important; color: #F5F2EE !important; }
 [data-testid="stMetric"] { background-color: #24201D; border: 1px solid #35302B; border-radius: 12px; padding: 0.85rem 1rem; }
 [data-testid="stMetricLabel"], [data-testid="stMetricValue"] { color: #F5F2EE; }
+html body [data-testid="stSelectbox"] [data-baseweb="select"],
+html body [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+html body [data-testid="stSelectbox"] [data-baseweb="select"] div {
+    background: #24201D !important;
+    background-color: #24201D !important;
+    color: #F5F2EE !important;
+}
+html body [data-testid="stSelectbox"] [data-baseweb="select"] > div {
+    border: 1px solid #35302B !important;
+    border-radius: 10px !important;
+}
+html body [data-testid="stSelectbox"] [data-baseweb="select"] *,
+html body [data-testid="stSelectbox"] svg {
+    color: #F5F2EE !important;
+    fill: #F5F2EE !important;
+}
+html body [data-baseweb="popover"],
+html body [data-baseweb="popover"] > div,
+html body [data-baseweb="popover"] ul,
+html body [data-baseweb="popover"] li,
+html body ul[data-testid="stSelectboxVirtualDropdown"],
+html body ul[role="listbox"],
+html body li[role="option"] {
+    background: #24201D !important;
+    background-color: #24201D !important;
+    color: #F5F2EE !important;
+}
+html body [data-baseweb="popover"] * {
+    color: #F5F2EE !important;
+}
+html body li[role="option"]:hover,
+html body li[role="option"][aria-selected="true"] {
+    background: #3B2B22 !important;
+    background-color: #3B2B22 !important;
+    color: #F4A261 !important;
+}
+.opp-table-wrap {
+    overflow-x: auto;
+    border: 1px solid #35302B;
+    border-radius: 10px;
+    background-color: #24201D;
+}
+.opp-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+    color: #F5F2EE;
+}
+.opp-table th {
+    text-align: left;
+    padding: 0.65rem 0.85rem;
+    background-color: #1C1917;
+    color: #A89F96;
+    font-weight: 600;
+    border-bottom: 1px solid #35302B;
+}
+.opp-table td {
+    padding: 0.65rem 0.85rem;
+    border-bottom: 1px solid #2F2A26;
+    color: #F5F2EE;
+}
+.opp-table tr:last-child td { border-bottom: none; }
+.opp-table a { color: #E07A38; text-decoration: none; font-weight: 500; }
+.opp-table a:hover { text-decoration: underline; }
+.stage-pill {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background-color: #3B2B22;
+    color: #F4A261;
+}
 [data-testid="stMainBlockContainer"] .stMarkdown,
 [data-testid="stMainBlockContainer"] .stCaption,
 [data-testid="stMainBlockContainer"] label,
@@ -644,14 +792,30 @@ with main_col:
             with st.container(border=True):
                 st.info("Your tracker is empty. Switch to **Chat** to search and save your first opportunity.")
         else:
+            chart_bg = "#24201D" if st.session_state.dark_mode else "#FFFFFF"
+            chart_text = "#A89F96" if st.session_state.dark_mode else "#6E655F"
+            chart_grid = "#35302B" if st.session_state.dark_mode else "#EAE4DC"
+            cat_bar_color = "#7D746D" if st.session_state.dark_mode else "#4A443F"
+
             chart_left, chart_right = st.columns(2)
             with chart_left:
                 with st.container(border=True):
                     st.subheader("Pipeline by stage")
                     stage_df = pd.DataFrame(
                         {"Stage": db.STATUS_ORDER, "Count": [counts[s] for s in db.STATUS_ORDER]}
-                    ).set_index("Stage")
-                    st.bar_chart(stage_df, color="#B54908")
+                    )
+                    stage_chart = (
+                        alt.Chart(stage_df)
+                        .mark_bar(color="#B54908", cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+                        .encode(
+                            x=alt.X("Stage:N", sort=db.STATUS_ORDER, axis=alt.Axis(labelAngle=0, title=None)),
+                            y=alt.Y("Count:Q", axis=alt.Axis(tickMinStep=1, title=None)),
+                        )
+                        .properties(height=240, background=chart_bg)
+                        .configure_view(strokeWidth=0, fill=chart_bg)
+                        .configure_axis(labelColor=chart_text, gridColor=chart_grid, domainColor=chart_grid)
+                    )
+                    st.altair_chart(stage_chart, theme=None, use_container_width=True)
             with chart_right:
                 with st.container(border=True):
                     st.subheader("By category")
@@ -659,8 +823,19 @@ with main_col:
                     if cat_counts:
                         cat_df = pd.DataFrame(
                             {"Category": list(cat_counts.keys()), "Count": list(cat_counts.values())}
-                        ).set_index("Category")
-                        st.bar_chart(cat_df, color="#4A443F")
+                        )
+                        cat_chart = (
+                            alt.Chart(cat_df)
+                            .mark_bar(color=cat_bar_color, cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+                            .encode(
+                                x=alt.X("Category:N", axis=alt.Axis(labelAngle=0, title=None)),
+                                y=alt.Y("Count:Q", axis=alt.Axis(tickMinStep=1, title=None)),
+                            )
+                            .properties(height=240, background=chart_bg)
+                            .configure_view(strokeWidth=0, fill=chart_bg)
+                            .configure_axis(labelColor=chart_text, gridColor=chart_grid, domainColor=chart_grid)
+                        )
+                        st.altair_chart(cat_chart, theme=None, use_container_width=True)
 
             with st.container(border=True):
                 st.subheader("Saved opportunities")
@@ -673,16 +848,32 @@ with main_col:
                     50,
                 )
                 if rows:
-                    df = pd.DataFrame(rows)[["id", "status", "title", "organization", "category", "deadline", "url"]]
-                    st.dataframe(
-                        df,
-                        use_container_width=True,
-                        hide_index=True,
-                        column_config={
-                            "id": st.column_config.NumberColumn("ID", width="small"),
-                            "url": st.column_config.LinkColumn("Link"),
-                        },
+                    trs = []
+                    for r in rows:
+                        url = r.get("url") or ""
+                        link_html = (
+                            f'<a href="{html.escape(url, quote=True)}" target="_blank">Open ↗</a>'
+                            if url.startswith(("http://", "https://"))
+                            else "—"
+                        )
+                        trs.append(
+                            "<tr>"
+                            f"<td>{int(r['id'])}</td>"
+                            f'<td><span class="stage-pill">{html.escape(str(r["status"]))}</span></td>'
+                            f"<td>{html.escape(str(r['title']))}</td>"
+                            f"<td>{html.escape(str(r['organization']))}</td>"
+                            f"<td>{html.escape(str(r['category']))}</td>"
+                            f"<td>{html.escape(str(r.get('deadline') or '—'))}</td>"
+                            f"<td>{link_html}</td>"
+                            "</tr>"
+                        )
+                    table_html = (
+                        '<div class="opp-table-wrap"><table class="opp-table">'
+                        "<thead><tr><th>ID</th><th>Status</th><th>Title</th><th>Organization</th>"
+                        "<th>Category</th><th>Deadline</th><th>Link</th></tr></thead>"
+                        f"<tbody>{''.join(trs)}</tbody></table></div>"
                     )
+                    st.markdown(table_html, unsafe_allow_html=True)
                 else:
                     st.caption("No opportunities match the selected filters.")
 
