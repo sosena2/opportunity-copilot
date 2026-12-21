@@ -39,7 +39,6 @@ log = logging.getLogger("copilot.server")
 
 mcp = MCPServer("opportunity-copilot")
 db.init_db()
-threading.Thread(target=embeddings.warm_up, daemon=True).start()
 
 
 def _line(r: dict) -> str:
@@ -348,6 +347,7 @@ if __name__ == "__main__":
         import uvicorn
 
         def run_authenticated_http() -> None:
+            threading.Thread(target=embeddings.warm_up, daemon=True).start()
             token = auth.configured_token()
             app = mcp.streamable_http_app(
                 host=args.host,

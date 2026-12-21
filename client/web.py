@@ -582,6 +582,7 @@ async def _run_chat_turn(prompt: str, status_container) -> str:
     if not is_in_scope(prompt):
         return SCOPE_RESPONSE
 
+    status_container.write("Connecting to MCP server...")
     async with connect_mcp(MCP_TRANSPORT, MCP_URL) as session:
         tools = (await session.list_tools()).tools
         known = {t.name for t in tools}
@@ -594,6 +595,7 @@ async def _run_chat_turn(prompt: str, status_container) -> str:
         llm.add_user(prompt)
         try:
             for _ in range(MAX_ROUNDS):
+                status_container.write("Asking Gemini...")
                 turn = await asyncio.to_thread(llm.generate)
                 if not turn.tool_calls:
                     return turn.text or "(No answer returned.)"
@@ -610,6 +612,13 @@ async def _run_chat_turn(prompt: str, status_container) -> str:
                 tool_names = ", ".join(c.name for c in turn.tool_calls)
                 status_container.write(f"Running MCP tools: `{tool_names}`")
                 results = await execute_tools(session, turn.tool_calls, known)
+                failed_search = next(
+                    (text for name, text, is_error in results if is_error and name in {"web_search_opportunities", "fetch_page_text"}),
+                    None,
+                )
+                if failed_search:
+                    llm.add_tool_results(results)
+                    return f"⚠️ Search could not complete: {failed_search}"
                 llm.add_tool_results(results)
 
             return "I stopped because this needed too many tool steps. Try a more specific request."
@@ -628,25 +637,37 @@ async def _run_write_tool(name: str, args: dict) -> str:
         return result_text(result)
 
 
-def _submit_prompt(prompt: str) -> None:
-    """Append a user prompt, run the agent, and store the assistant reply."""
+def _queue_prompt(prompt: str) -> None:
+    """Queue a user prompt so it survives UI reruns (e.g. theme toggles)."""
     prompt = prompt.strip()
     if not prompt:
         return
     st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user", avatar="👤"):
-        st.markdown(prompt)
+    st.session_state.pending_prompt = prompt
+    st.rerun()
+
+
+def _process_pending_prompt() -> None:
+    """Run any queued prompt and store the assistant reply."""
+    prompt = st.session_state.get("pending_prompt")
+    if not prompt:
+        return
     with st.chat_message("assistant", avatar="🎓"):
-        with st.status("Thinking with MCP tools...", expanded=False) as status:
+        with st.status("Thinking with MCP tools...", expanded=True) as status:
             try:
-                answer = asyncio.run(_run_chat_turn(prompt, status))
+                answer = asyncio.run(asyncio.wait_for(_run_chat_turn(prompt, status), timeout=90))
                 status.update(label="Done", state="complete", expanded=False)
+            except (TimeoutError, asyncio.TimeoutError, asyncio.CancelledError):
+                status.update(label="Timed out", state="error", expanded=False)
+                answer = "⚠️ The request timed out after 90 seconds. Please try again."
             except Exception as exc:
                 logging.getLogger("copilot.webui").error("chat request failed\n%s", traceback.format_exc())
                 status.update(label="Request failed", state="error", expanded=False)
                 answer = f"Could not complete the request: {type(exc).__name__}: {exc}"
         st.markdown(answer)
     st.session_state.messages.append({"role": "assistant", "content": answer})
+    st.session_state.pending_prompt = None
+    st.rerun()
 
 
 if "messages" not in st.session_state:
@@ -680,6 +701,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.session_state.llm = None
         st.session_state.pending = None
+        st.session_state.pending_prompt = None
         st.session_state.page = "Chat"
         st.rerun()
 
@@ -717,8 +739,7 @@ with main_col:
                 submitted = btn_col.form_submit_button("Send", type="primary", use_container_width=True)
 
             if submitted and user_query.strip():
-                _submit_prompt(user_query)
-                st.rerun()
+                _queue_prompt(user_query)
 
             st.markdown('<div class="starter-row">', unsafe_allow_html=True)
             c1, c2, c3 = st.columns(3, gap="medium")
@@ -732,8 +753,7 @@ with main_col:
             st.markdown("</div>", unsafe_allow_html=True)
 
             if starter:
-                _submit_prompt(starter)
-                st.rerun()
+                _queue_prompt(starter)
 
             st.markdown(
                 '<div class="approval-note">The copilot asks for your approval before it takes actions.</div>',
@@ -744,6 +764,8 @@ with main_col:
                 avatar = "👤" if message["role"] == "user" else "🎓"
                 with st.chat_message(message["role"], avatar=avatar):
                     st.markdown(message["content"])
+
+            _process_pending_prompt()
 
             pending = st.session_state.get("pending")
             if pending:
@@ -768,7 +790,7 @@ with main_col:
                         st.rerun()
 
             if prompt := st.chat_input("Ask about opportunities, your CV, GitHub profiles, or deadlines..."):
-                _submit_prompt(prompt)
+                _queue_prompt(prompt)
 
     else:
         st.markdown('<div class="hero-heading" style="margin-top:0.5rem;">Application tracker</div>', unsafe_allow_html=True)

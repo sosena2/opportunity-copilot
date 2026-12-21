@@ -1,6 +1,7 @@
 """Web access: search and page fetching, with SSRF and prompt-injection defenses."""
 import ipaddress
 import logging
+import os
 import re
 import socket
 import time
@@ -112,23 +113,85 @@ def html_to_text(html: str) -> str:
 
 
 # ---------- search ----------
+def _search_serper(query: str, max_results: int, api_key: str) -> list[dict]:
+    resp = httpx.post(
+        "https://google.serper.dev/search",
+        headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
+        json={"q": query, "num": max_results},
+        timeout=TIMEOUT,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    return [
+        {
+            "title": item.get("title") or "",
+            "href": item.get("link") or "",
+            "body": item.get("snippet") or "",
+        }
+        for item in (data.get("organic") or [])[:max_results]
+    ]
+
+
+def _search_ddgs(query: str, max_results: int) -> tuple[list[dict] | None, bool, Exception | None]:
+    from ddgs import DDGS
+    from ddgs.exceptions import DDGSException
+
+    results = None
+    no_results = False
+    last_exc = None
+    for backend in ("auto", "duckduckgo", "bing"):
+        try:
+            results = DDGS(timeout=10).text(query, max_results=max_results, backend=backend)
+            if results:
+                return results, False, None
+        except DDGSException as exc:
+            last_exc = exc
+            if "no results" in str(exc).lower():
+                no_results = True
+            log.warning("ddgs backend %s failed: %s", backend, exc)
+        except Exception as exc:
+            last_exc = exc
+            log.warning("ddgs backend %s error: %s", backend, exc)
+    return results, no_results, last_exc
+
+
 def search(query: str, max_results: int) -> str:
     key = f"search:{query.lower()}:{max_results}"
     cached = _cache_get(key)
     if cached:
         return cached
-    try:
-        from ddgs import DDGS
 
-        results = DDGS().text(query, max_results=max_results)
-    except Exception:
-        log.exception("web search failed")
+    results = None
+    no_results = False
+    last_exc = None
+
+    serper_key = os.environ.get("SERPER_API_KEY", "").strip()
+    if serper_key:
+        try:
+            results = _search_serper(query, max_results, serper_key)
+            if not results:
+                no_results = True
+        except Exception as exc:
+            last_exc = exc
+            log.warning("serper search failed, falling back to ddgs: %s", exc)
+
+    if results is None and not no_results:
+        try:
+            results, ddgs_no_results, ddgs_exc = _search_ddgs(query, max_results)
+            no_results = no_results or ddgs_no_results
+            last_exc = ddgs_exc or last_exc
+        except Exception as exc:
+            last_exc = exc
+            log.warning("ddgs search error: %s", exc)
+
+    if not results:
+        if no_results:
+            return "No results found. Try different keywords."
+        log.error("web search failed across backends: %s", last_exc)
         raise InputError(
             "Web search is temporarily unavailable. Try again in a minute, "
             "or use fetch_page_text with a known link."
         )
-    if not results:
-        return "No results found. Try different keywords."
     lines = []
     for i, r in enumerate(results, 1):
         title = (r.get("title") or "")[:200]
