@@ -1,0 +1,45 @@
+databases:
+  - name: opportunity-copilot-db
+    plan: free
+    databaseName: opportunity_copilot
+    user: copilot
+
+services:
+  - type: web
+    name: opportunity-copilot-mcp
+    runtime: python
+    plan: free
+    healthCheckPath: /health
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m server.main --transport streamable-http --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: DATABASE_URL
+        fromDatabase:
+          name: opportunity-copilot-db
+          property: connectionString
+      - key: MCP_AUTH_TOKEN
+        sync: false
+
+  - type: web
+    name: opportunity-copilot-web
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run client/web.py --server.port $PORT --server.address 0.0.0.0 --server.headless true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: DATABASE_URL
+        fromDatabase:
+          name: opportunity-copilot-db
+          property: connectionString
+      - key: MCP_TRANSPORT
+        value: streamable-http
+      - key: MCP_URL
+        value: https://opportunity-copilot-mcp.onrender.com/mcp
+      - key: MCP_AUTH_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

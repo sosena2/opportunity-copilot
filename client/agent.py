@@ -96,13 +96,17 @@ def is_in_scope(user_text: str) -> bool:
 async def connect_mcp(
     transport: str,
     url: str,
+    user_id: str = "default",
 ):
     """Connect to the server using the selected MCP transport."""
+    uid = str(user_id or "default")
     if transport == "stdio":
+        env = {**os.environ, "MCP_USER_ID": uid}
         params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "server.main"],
             cwd=str(ROOT),
+            env=env,
         )
         async with Client(params) as session:
             yield session
@@ -114,7 +118,7 @@ async def connect_mcp(
             "MCP_AUTH_TOKEN is empty. Set it before using Streamable HTTP, "
             "or select --transport stdio."
         )
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = {"Authorization": f"Bearer {token}", "X-User-Id": uid}
     async with httpx2.AsyncClient(headers=headers) as http_client:
         async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream):
             async with ClientSession(read_stream, write_stream) as session:

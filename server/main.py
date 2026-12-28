@@ -57,7 +57,7 @@ def _line(r: dict) -> str:
 )
 def opportunity_tracker_resource() -> str:
     """Expose the current tracker as read-only MCP context."""
-    rows = db.fetch_opportunities("", "", 50)
+    rows = db.fetch_opportunities("", "", 50, user_id=auth.get_current_user_id())
     if not rows:
         return "The opportunity tracker is empty."
     return "\n".join(_line(row) for row in rows)
@@ -110,8 +110,9 @@ def save_opportunity(
     url = v.validate_url(url)
     description = v.clean_text(description, "description", 2000, required=False)
 
-    new_id = db.insert_opportunity(title, organization, category, deadline, url, description)
-    log.info("saved opportunity id=%s", new_id)
+    uid = auth.get_current_user_id()
+    new_id = db.insert_opportunity(title, organization, category, deadline, url, description, user_id=uid)
+    log.info("saved opportunity id=%s user_id=%s", new_id, uid)
     return f"Saved #{new_id}: {title} at {organization} ({category}). Deadline: {deadline or 'not set'}."
 
 
@@ -131,7 +132,7 @@ def list_saved_opportunities(status: str = "", category: str = "", limit: int = 
     category = v.validate_category(category) if category else ""
     limit = v.validate_limit(limit)
 
-    rows = db.fetch_opportunities(status, category, limit)
+    rows = db.fetch_opportunities(status, category, limit, user_id=auth.get_current_user_id())
     if not rows:
         return "No saved opportunities match. The tracker is empty or the filters are too narrow."
     return "\n".join(_line(r) for r in rows)
@@ -182,7 +183,7 @@ def read_cv(filename: str = "") -> str:
     Args:
         filename: Optional CV file name inside the CV folder.
     """
-    name, text = cv.read_cv_text(filename)
+    name, text = cv.read_cv_text(filename, user_id=auth.get_current_user_id())
     return f"CV file: {name}\n\n{text}"
 
 
@@ -218,10 +219,11 @@ def rank_opportunities(status: str = "saved", limit: int = 10, cv_filename: str 
     """
     status = "" if status.strip().lower() == "all" else v.validate_status(status)
     limit = v.validate_limit(limit)
-    opps = db.fetch_opportunities(status, "", 50)
+    uid = auth.get_current_user_id()
+    opps = db.fetch_opportunities(status, "", 50, user_id=uid)
     if not opps:
         return "No opportunities to rank. Save some with save_opportunity first."
-    name, cv_text = cv.read_cv_text(cv_filename)
+    name, cv_text = cv.read_cv_text(cv_filename, user_id=uid)
     ranked = matching.rank(cv_text, opps)[:limit]
     lines = [f"Ranking against CV file: {name}"]
     for i, (o, score) in enumerate(ranked, 1):
@@ -245,9 +247,10 @@ def explain_match(opportunity_id: int, cv_filename: str = "") -> str:
         opportunity_id: The number shown as #id in list_saved_opportunities.
         cv_filename: Optional CV file name. Leave empty for the main CV.
     """
+    uid = auth.get_current_user_id()
     opportunity_id = v.validate_id(opportunity_id)
-    opp = db.get_opportunity(opportunity_id)
-    name, cv_text = cv.read_cv_text(cv_filename)
+    opp = db.get_opportunity(opportunity_id, user_id=uid)
+    name, cv_text = cv.read_cv_text(cv_filename, user_id=uid)
     overall, best, shared = matching.explain(cv_text, opp)
     lines = [
         f"Match explanation for {_line(opp)}",
@@ -275,10 +278,11 @@ def update_status(opportunity_id: int, status: str) -> str:
         opportunity_id: The number shown as #id in list_saved_opportunities.
         status: The new stage: saved, applied, interview, accepted or rejected.
     """
+    uid = auth.get_current_user_id()
     opportunity_id = v.validate_id(opportunity_id)
     status = v.validate_status(status)
-    old = db.set_status(opportunity_id, status)
-    log.info("status changed id=%s %s->%s", opportunity_id, old, status)
+    old = db.set_status(opportunity_id, status, user_id=uid)
+    log.info("status changed id=%s user_id=%s %s->%s", opportunity_id, uid, old, status)
     return f"Opportunity #{opportunity_id} moved from '{old}' to '{status}'."
 
 
@@ -289,7 +293,8 @@ def pipeline_stats() -> str:
     Use this when the user asks how their applications are going, how many they have
     sent, or wants an overview of their tracker.
     """
-    counts = db.status_counts()
+    uid = auth.get_current_user_id()
+    counts = db.status_counts(user_id=uid)
     total = sum(counts.values())
     if total == 0:
         return "The tracker is empty. Save some opportunities first."
@@ -298,7 +303,7 @@ def pipeline_stats() -> str:
     lines = [
         f"Total tracked: {total}",
         "By stage: " + " | ".join(f"{s}: {counts[s]}" for s in db.STATUS_ORDER),
-        "By category: " + ", ".join(f"{c}: {n}" for c, n in db.category_counts().items()),
+        "By category: " + ", ".join(f"{c}: {n}" for c, n in db.category_counts(user_id=uid).items()),
         f"Applications submitted: {submitted} of {total}",
     ]
     if submitted:
@@ -317,7 +322,7 @@ def upcoming_deadlines(days: int = 14) -> str:
         days: Look ahead this many days, from 1 to 90 (default 14).
     """
     days = v.validate_days(days)
-    rows = db.upcoming(days)
+    rows = db.upcoming(days, user_id=auth.get_current_user_id())
     if not rows:
         return f"Nothing due in the next {days} days among opportunities you have not applied to."
     today = date.today()

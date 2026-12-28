@@ -558,23 +558,45 @@ html body li[role="option"][aria-selected="true"] {
 st.markdown(BASE_CSS + (DARK_THEME_CSS if st.session_state.dark_mode else LIGHT_THEME_CSS), unsafe_allow_html=True)
 
 
+def _current_user_id() -> str:
+    user = st.session_state.get("user")
+    return str(user["id"]) if user else "default"
+
+
+def _ensure_chat_session(first_prompt: str = "") -> int:
+    sid = st.session_state.get("chat_session_id")
+    if sid is not None:
+        return sid
+    title = (first_prompt.strip()[:48] + "...") if len(first_prompt.strip()) > 48 else (first_prompt.strip() or "New conversation")
+    sid = db.create_chat_session(_current_user_id(), title=title)
+    st.session_state.chat_session_id = sid
+    return sid
+
+
+def _append_message(role: str, content: str) -> None:
+    st.session_state.messages.append({"role": role, "content": content})
+    sid = _ensure_chat_session(content if role == "user" else "")
+    db.add_chat_message(sid, _current_user_id(), role, content)
+
+
+def _reset_chat_state() -> None:
+    st.session_state.messages = []
+    st.session_state.chat_session_id = None
+    st.session_state.llm = None
+    st.session_state.pending = None
+    st.session_state.pending_prompt = None
+
+
 def _safe_save_cv(uploaded_file) -> tuple[bool, str]:
-    """Validate and save an uploaded CV into the restricted CV folder."""
-    filename = Path(uploaded_file.name).name.strip()
-    if not cv._NAME_OK.match(filename) or ".." in filename:
-        return False, "Filename may only contain letters, numbers, spaces, dots, dashes, and underscores."
-    if Path(filename).suffix.lower() not in cv.ALLOWED_EXT:
-        return False, "Only .txt, .md, and .pdf files are supported."
-    data = uploaded_file.getvalue()
-    if len(data) > cv.MAX_FILE_BYTES:
-        return False, "File is too large (max 2 MB)."
-    target_dir = cv.cv_dir()
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = (target_dir / filename).resolve()
-    if not target_path.is_relative_to(target_dir.resolve()):
-        return False, "Invalid target path."
-    target_path.write_bytes(data)
-    return True, f"Saved `{filename}`."
+    """Validate, extract text, and save an uploaded CV to the user's DB storage."""
+    try:
+        filename = cv.validate_cv_filename(uploaded_file.name)
+        data = uploaded_file.getvalue()
+        text = cv.extract_text_from_bytes(filename, data)
+        db.save_user_cv(_current_user_id(), filename, text)
+        return True, f"Saved `{filename}` to your profile."
+    except Exception as exc:
+        return False, str(exc)
 
 
 async def _run_chat_turn(prompt: str, status_container) -> str:
@@ -583,7 +605,7 @@ async def _run_chat_turn(prompt: str, status_container) -> str:
         return SCOPE_RESPONSE
 
     status_container.write("Connecting to MCP server...")
-    async with connect_mcp(MCP_TRANSPORT, MCP_URL) as session:
+    async with connect_mcp(MCP_TRANSPORT, MCP_URL, user_id=_current_user_id()) as session:
         tools = (await session.list_tools()).tools
         known = {t.name for t in tools}
         llm = st.session_state.get("llm")
@@ -613,7 +635,7 @@ async def _run_chat_turn(prompt: str, status_container) -> str:
                 status_container.write(f"Running MCP tools: `{tool_names}`")
                 results = await execute_tools(session, turn.tool_calls, known)
                 failed_search = next(
-                    (text for name, text, is_error in results if is_error and name in {"web_search_opportunities", "fetch_page_text"}),
+                    (text for name, text, is_error in results if is_error and name == "web_search_opportunities"),
                     None,
                 )
                 if failed_search:
@@ -632,7 +654,7 @@ async def _run_chat_turn(prompt: str, status_container) -> str:
 
 async def _run_write_tool(name: str, args: dict) -> str:
     """Execute an approved mutating MCP tool."""
-    async with connect_mcp(MCP_TRANSPORT, MCP_URL) as session:
+    async with connect_mcp(MCP_TRANSPORT, MCP_URL, user_id=_current_user_id()) as session:
         result = await session.call_tool(name, args)
         return result_text(result)
 
@@ -642,7 +664,7 @@ def _queue_prompt(prompt: str) -> None:
     prompt = prompt.strip()
     if not prompt:
         return
-    st.session_state.messages.append({"role": "user", "content": prompt})
+    _append_message("user", prompt)
     st.session_state.pending_prompt = prompt
     st.rerun()
 
@@ -655,27 +677,98 @@ def _process_pending_prompt() -> None:
     with st.chat_message("assistant", avatar="🎓"):
         with st.status("Thinking with MCP tools...", expanded=True) as status:
             try:
-                answer = asyncio.run(asyncio.wait_for(_run_chat_turn(prompt, status), timeout=90))
+                answer = asyncio.run(asyncio.wait_for(_run_chat_turn(prompt, status), timeout=180))
                 status.update(label="Done", state="complete", expanded=False)
             except (TimeoutError, asyncio.TimeoutError, asyncio.CancelledError):
                 status.update(label="Timed out", state="error", expanded=False)
-                answer = "⚠️ The request timed out after 90 seconds. Please try again."
+                answer = "⚠️ The request timed out after 180 seconds. Please try again."
             except Exception as exc:
                 logging.getLogger("copilot.webui").error("chat request failed\n%s", traceback.format_exc())
                 status.update(label="Request failed", state="error", expanded=False)
                 answer = f"Could not complete the request: {type(exc).__name__}: {exc}"
         st.markdown(answer)
-    st.session_state.messages.append({"role": "assistant", "content": answer})
+    _append_message("assistant", answer)
     st.session_state.pending_prompt = None
     st.rerun()
 
 
+def _render_auth_gate() -> None:
+    """Render separate Sign in and Create account pages when no user is logged in."""
+    if "auth_mode" not in st.session_state:
+        st.session_state.auth_mode = "login"
+
+    _, center, _ = st.columns([1, 1.25, 1])
+    with center:
+        if st.session_state.auth_mode == "login":
+            st.markdown('<div class="hero-heading" style="margin-top:2rem;">Sign in</div>', unsafe_allow_html=True)
+            st.markdown(
+                '<div class="hero-sub">Sign in to Opportunity Copilot to access your saved opportunities, CV, and chats.</div>',
+                unsafe_allow_html=True,
+            )
+            with st.form("login_form", clear_on_submit=False):
+                username = st.text_input("Username or email", placeholder="e.g. ada@example.com")
+                password = st.text_input("Password", type="password")
+                submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
+                if submitted:
+                    try:
+                        user = db.authenticate_user(username, password)
+                        st.session_state.user = user
+                        _reset_chat_state()
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(str(exc))
+
+            st.write("")
+            if st.button("Don't have an account? Register", type="secondary", use_container_width=True):
+                st.session_state.auth_mode = "signup"
+                st.rerun()
+        else:
+            st.markdown('<div class="hero-heading" style="margin-top:2rem;">Create account</div>', unsafe_allow_html=True)
+            st.markdown(
+                '<div class="hero-sub">Create your Opportunity Copilot account to save your own opportunities, CV, and chats.</div>',
+                unsafe_allow_html=True,
+            )
+            with st.form("signup_form", clear_on_submit=False):
+                display_name = st.text_input("Full name (optional)", placeholder="e.g. Ada Lovelace")
+                new_user = st.text_input("Username or email", placeholder="e.g. ada@example.com")
+                new_pw = st.text_input("Password (min 6 characters)", type="password")
+                confirm_pw = st.text_input("Confirm password", type="password")
+                created = st.form_submit_button("Create account", type="primary", use_container_width=True)
+                if created:
+                    if new_pw != confirm_pw:
+                        st.error("Passwords do not match.")
+                    else:
+                        try:
+                            user = db.create_user(new_user, new_pw, display_name)
+                            st.session_state.user = user
+                            _reset_chat_state()
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(str(exc))
+
+            st.write("")
+            if st.button("Already have an account? Sign in", type="secondary", use_container_width=True):
+                st.session_state.auth_mode = "login"
+                st.rerun()
+
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
+if "chat_session_id" not in st.session_state:
+    st.session_state.chat_session_id = None
 if "page" not in st.session_state:
     st.session_state.page = "Chat"
+if "user" not in st.session_state:
+    st.session_state.user = None
 
 db.init_db()
+
+if st.session_state.user is None:
+    _render_auth_gate()
+    st.stop()
+
+ACTIVE_USER = st.session_state.user
+USER_ID = str(ACTIVE_USER["id"])
 
 # --- Left Sidebar ---
 with st.sidebar:
@@ -698,12 +791,28 @@ with st.sidebar:
         st.rerun()
 
     if st.button("New conversation", type="secondary", use_container_width=True):
-        st.session_state.messages = []
-        st.session_state.llm = None
-        st.session_state.pending = None
-        st.session_state.pending_prompt = None
+        _reset_chat_state()
         st.session_state.page = "Chat"
         st.rerun()
+
+    sessions = db.list_chat_sessions(USER_ID, limit=8)
+    if sessions:
+        st.write("")
+        st.caption("Saved chats")
+        for sess in sessions:
+            is_active = st.session_state.chat_session_id == sess["id"]
+            label = f"● {sess['title']}" if is_active else sess["title"]
+            if st.button(label, key=f"sess_{sess['id']}", type="secondary", use_container_width=True):
+                st.session_state.chat_session_id = sess["id"]
+                st.session_state.messages = [
+                    {"role": m["role"], "content": m["content"]}
+                    for m in db.get_chat_messages(sess["id"], USER_ID)
+                ]
+                st.session_state.llm = None
+                st.session_state.pending = None
+                st.session_state.pending_prompt = None
+                st.session_state.page = "Chat"
+                st.rerun()
 
     st.write("")
     st.toggle("Dark mode", key="dark_mode")
@@ -711,12 +820,16 @@ with st.sidebar:
     st.markdown(
         f"""
         <div class="sidebar-footer">
+            <div>Signed in as <strong>{html.escape(ACTIVE_USER['display_name'])}</strong></div>
             <div><span class="dot">●</span>MCP connected ({MCP_TRANSPORT})</div>
-            <div>Gemini function calling</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+    if st.button("Sign out", type="secondary", use_container_width=True):
+        st.session_state.user = None
+        _reset_chat_state()
+        st.rerun()
 
 # --- Main + Right Context Panel ---
 main_col, right_col = st.columns([2.6, 1.0], gap="large")
@@ -779,14 +892,12 @@ with main_col:
                             result = asyncio.run(_run_write_tool(name, args))
                         except Exception as exc:
                             result = f"Action failed: {exc}"
-                        st.session_state.messages.append({"role": "assistant", "content": result})
+                        _append_message("assistant", result)
                         st.session_state.pending = None
                         st.rerun()
                     if no.button("Cancel", use_container_width=True):
                         st.session_state.pending = None
-                        st.session_state.messages.append(
-                            {"role": "assistant", "content": "Cancelled — no changes were made to your tracker."}
-                        )
+                        _append_message("assistant", "Cancelled — no changes were made to your tracker.")
                         st.rerun()
 
             if prompt := st.chat_input("Ask about opportunities, your CV, GitHub profiles, or deadlines..."):
@@ -799,7 +910,7 @@ with main_col:
             unsafe_allow_html=True,
         )
 
-        counts = db.status_counts()
+        counts = db.status_counts(user_id=USER_ID)
         total = sum(counts.values())
 
         m1, m2, m3, m4, m5 = st.columns(5)
@@ -841,7 +952,7 @@ with main_col:
             with chart_right:
                 with st.container(border=True):
                     st.subheader("By category")
-                    cat_counts = db.category_counts()
+                    cat_counts = db.category_counts(user_id=USER_ID)
                     if cat_counts:
                         cat_df = pd.DataFrame(
                             {"Category": list(cat_counts.keys()), "Count": list(cat_counts.values())}
@@ -868,6 +979,7 @@ with main_col:
                     "" if status_filter == "all" else status_filter,
                     "" if cat_filter == "all" else cat_filter,
                     50,
+                    user_id=USER_ID,
                 )
                 if rows:
                     trs = []
@@ -902,14 +1014,14 @@ with main_col:
 # --- Right Context Panel ---
 with right_col:
     st.markdown('<div class="right-section-title">Your CV</div>', unsafe_allow_html=True)
-    cv_files = cv.list_files()
+    cv_files = db.list_user_cvs(USER_ID)
     if cv_files:
-        active_cv = cv._default_name(cv_files)
+        active_cv = html.escape(cv_files[0])
         st.markdown(
             f"""
             <div class="cv-card">
                 <div class="cv-card-name">{active_cv}</div>
-                <div class="cv-card-sub">Used for matching, processed locally</div>
+                <div class="cv-card-sub">Saved to your profile for matching</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -939,7 +1051,7 @@ with right_col:
 
     st.write("")
     st.markdown('<div class="right-section-title">Upcoming deadlines</div>', unsafe_allow_html=True)
-    due_soon = db.upcoming(30)
+    due_soon = db.upcoming(30, user_id=USER_ID)
     if not due_soon:
         st.markdown(
             '<div class="right-muted">Nothing to show yet. Save an opportunity and its deadline appears here.</div>',

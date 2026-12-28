@@ -1,9 +1,11 @@
-"""CV reading, restricted to one folder. Accepts a file NAME only, never a path."""
+"""CV reading, restricted to one folder or per-user DB storage."""
+from io import BytesIO
 import logging
 import os
 import re
 from pathlib import Path
 
+from server import db
 from server.errors import InputError
 
 log = logging.getLogger("copilot.cv")
@@ -55,19 +57,34 @@ def resolve_cv_path(filename: str) -> Path:
     return path
 
 
-def read_cv_text(filename: str = "") -> tuple[str, str]:
-    """Return (file name, text)."""
-    path = resolve_cv_path(filename)
+def validate_cv_filename(filename: str) -> str:
+    """Validate a CV filename (no paths or traversal)."""
+    clean = Path(filename).name.strip() if filename else ""
+    if not clean or not _NAME_OK.match(clean) or ".." in clean:
+        raise InputError(
+            "filename may only contain letters, numbers, spaces, dots, dashes and underscores. "
+            "Give a file name, not a path."
+        )
+    if Path(clean).suffix.lower() not in ALLOWED_EXT:
+        raise InputError("Only .txt, .md and .pdf files can be read.")
+    return clean
+
+
+def extract_text_from_bytes(filename: str, data: bytes) -> str:
+    """Extract and normalize text from .txt, .md, or .pdf bytes."""
+    clean = validate_cv_filename(filename)
+    if len(data) > MAX_FILE_BYTES:
+        raise InputError("That file is too large (max 2 MB).")
     try:
-        if path.suffix.lower() == ".pdf":
+        if Path(clean).suffix.lower() == ".pdf":
             from pypdf import PdfReader
 
-            reader = PdfReader(str(path))
+            reader = PdfReader(BytesIO(data))
             text = "\n".join((p.extract_text() or "") for p in reader.pages[:MAX_PDF_PAGES])
         else:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = data.decode("utf-8", errors="replace")
     except Exception:
-        log.exception("could not read CV file")
+        log.exception("could not read CV bytes")
         raise InputError("Could not read that file. It may be damaged or password protected.")
 
     text = re.sub(r"[ \t]+", " ", text)
@@ -79,4 +96,27 @@ def read_cv_text(filename: str = "") -> tuple[str, str]:
         )
     if len(text) > MAX_CHARS:
         text = text[:MAX_CHARS] + "\n...[truncated]"
-    return path.name, text
+    return text
+
+
+def read_cv_text(filename: str = "", user_id: str = "default") -> tuple[str, str]:
+    """Return (file name, text), checking per-user DB storage first."""
+    clean_name = validate_cv_filename(filename) if filename else ""
+    uid = str(user_id or "default")
+    try:
+        stored = db.get_user_cv(uid, clean_name)
+    except InputError:
+        if uid != "default":
+            raise
+        stored = None
+    if stored is not None:
+        return stored
+
+    if uid != "default":
+        if clean_name:
+            names = db.list_user_cvs(uid)
+            raise InputError(f"CV '{clean_name}' not found. Available CVs: {', '.join(names) or 'none'}.")
+        raise InputError("No CV found for your account. Upload a .txt, .md or .pdf CV in the right panel.")
+
+    path = resolve_cv_path(filename)
+    return path.name, extract_text_from_bytes(path.name, path.read_bytes())

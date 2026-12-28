@@ -8,3 +8,4 @@ ddgs
 pypdf
 numpy
 streamlit
+psycopg[binary]
