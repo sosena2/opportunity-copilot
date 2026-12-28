@@ -119,7 +119,8 @@ async def connect_mcp(
             "or select --transport stdio."
         )
     headers = {"Authorization": f"Bearer {token}", "X-User-Id": uid}
-    async with httpx2.AsyncClient(headers=headers) as http_client:
+    timeout = httpx2.Timeout(60.0, read=120.0)
+    async with httpx2.AsyncClient(headers=headers, timeout=timeout) as http_client:
         async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream):
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()

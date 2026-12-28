@@ -358,6 +358,7 @@ if __name__ == "__main__":
             app = mcp.streamable_http_app(
                 host=args.host,
                 streamable_http_path="/mcp",
+                json_response=True,
             )
             app.add_middleware(auth.BearerAuthMiddleware, expected_token=token, path="/mcp")
             config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
