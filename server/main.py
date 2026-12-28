@@ -352,7 +352,8 @@ if __name__ == "__main__":
         import uvicorn
 
         def run_authenticated_http() -> None:
-            threading.Thread(target=embeddings.warm_up, daemon=True).start()
+            if os.getenv("EMBEDDINGS_WARM_UP", "").strip() == "1":
+                threading.Thread(target=embeddings.warm_up, daemon=True).start()
             token = auth.configured_token()
             app = mcp.streamable_http_app(
                 host=args.host,

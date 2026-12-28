@@ -669,6 +669,14 @@ def _queue_prompt(prompt: str) -> None:
     st.rerun()
 
 
+def _format_exception(exc: BaseException) -> str:
+    """Unwrap ExceptionGroup sub-exceptions so the real cause is visible."""
+    if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        parts = [_format_exception(sub) for sub in exc.exceptions]
+        return "; ".join(parts)
+    return f"{type(exc).__name__}: {exc}"
+
+
 def _process_pending_prompt() -> None:
     """Run any queued prompt and store the assistant reply."""
     prompt = st.session_state.get("pending_prompt")
@@ -685,7 +693,7 @@ def _process_pending_prompt() -> None:
             except Exception as exc:
                 logging.getLogger("copilot.webui").error("chat request failed\n%s", traceback.format_exc())
                 status.update(label="Request failed", state="error", expanded=False)
-                answer = f"Could not complete the request: {type(exc).__name__}: {exc}"
+                answer = f"Could not complete the request: {_format_exception(exc)}"
         st.markdown(answer)
     _append_message("assistant", answer)
     st.session_state.pending_prompt = None
